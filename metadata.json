@@ -1,0 +1,6 @@
+{
+  "name": "Blud Bond",
+  "description": "Give blood. Give someone more time. Connect willing blood donors with people and local organizations who need them.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

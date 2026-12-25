@@ -1,0 +1,159 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidDonorId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 32
+        && id.matches('^[a-z0-9-]+$')
+        && !id.matches('^-.*')
+        && !id.matches('.*-$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidDonorProfile(data, donorId) {
+      let requiredKeys = [
+        'donorId',
+        'ownerId',
+        'name',
+        'email',
+        'phone',
+        'dob',
+        'bloodType',
+        'city',
+        'distance',
+        'donated',
+        'weightUnit',
+        'history',
+        'medication',
+        'consent',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedKeys = [
+        'donorId',
+        'ownerId',
+        'name',
+        'email',
+        'phone',
+        'dob',
+        'bloodType',
+        'gender',
+        'city',
+        'postal',
+        'distance',
+        'availability',
+        'donated',
+        'lastDonation',
+        'weight',
+        'weightUnit',
+        'history',
+        'healthNotes',
+        'medication',
+        'notes',
+        'consent',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.donorId is string
+        && data.donorId == donorId
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40 && data.phone.matches('^[0-9+\\s().-]{5,40}$')
+        && data.dob is string && data.dob.size() == 10 && data.dob.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.bloodType is string && data.bloodType in ['A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−', 'Not sure yet']
+        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 40 && data.gender in ['', 'Woman', 'Man', 'Non-binary', 'Self-describe']))
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 120
+        && isValidOptionalString(data, 'postal', 24)
+        && data.distance is string && data.distance in ['Within 5 miles / 8 km', 'Within 10 miles / 16 km', 'Within 25 miles / 40 km', "I'm flexible"]
+        && isValidOptionalString(data, 'availability', 200)
+        && data.donated is string && data.donated in ['yes', 'no', 'unsure']
+        && (!('lastDonation' in data) || (data.lastDonation is string && data.lastDonation.size() <= 10 && data.lastDonation.matches('^(\\d{4}-\\d{2}-\\d{2})?$')))
+        && (!('weight' in data) || data.weight == null || ((data.weight is int || data.weight is float) && data.weight >= 1 && data.weight <= 500))
+        && data.weightUnit is string && data.weightUnit in ['kg', 'lb']
+        && data.history is list && data.history.size() <= 6 && data.history.hasOnly(['heart', 'blood', 'diabetes', 'infectious', 'cancer', 'none'])
+        && isValidOptionalString(data, 'healthNotes', 1000)
+        && data.medication is string && data.medication in ['yes', 'no', 'prefer']
+        && isValidOptionalString(data, 'notes', 1000)
+        && data.consent is bool && data.consent == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Custom donor ID documents: strictly readable and writable only by the signed-in owner
+    match /donors/{donorId} {
+      allow get: if isSignedIn() && isValidDonorId(donorId) && resource.data.ownerId == request.auth.uid;
+
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidDonorId(donorId)
+        && isValidDonorProfile(incoming(), donorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidDonorId(donorId)
+        && existing().ownerId == request.auth.uid
+        && isValidDonorProfile(incoming(), donorId)
+        && incoming().donorId == existing().donorId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'email',
+          'phone',
+          'dob',
+          'bloodType',
+          'gender',
+          'city',
+          'postal',
+          'distance',
+          'availability',
+          'donated',
+          'lastDonation',
+          'weight',
+          'weightUnit',
+          'history',
+          'healthNotes',
+          'medication',
+          'notes',
+          'consent',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidDonorId(donorId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
