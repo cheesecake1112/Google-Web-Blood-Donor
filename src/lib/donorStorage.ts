@@ -13,13 +13,11 @@ import {
 } from 'firebase/firestore';
 import {
   BLOOD_TYPES,
-  DISTANCE_OPTIONS,
   GENDER_OPTIONS,
   HEALTH_HISTORY_OPTIONS,
 } from '../data/content';
 import type {
   BloodType,
-  DistanceOption,
   DonatedOption,
   DonorProfile,
   GenderOption,
@@ -30,8 +28,8 @@ import type {
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 export const CUSTOM_ID_PATTERN = /^[a-zA-Z0-9-]+$/;
-export const CUSTOM_ID_MIN = 3;
-export const CUSTOM_ID_MAX = 32;
+export const CUSTOM_ID_MIN = 8;
+export const CUSTOM_ID_MAX = 15;
 
 const DONORS_COLLECTION = 'donors';
 const ALLOWED_HISTORY = new Set<string>(HEALTH_HISTORY_OPTIONS.map((item) => item.value));
@@ -44,13 +42,13 @@ export function normalizeCustomDonorId(raw: string): string {
 export function validateCustomDonorId(raw: string): string | null {
   const id = normalizeCustomDonorId(raw);
   if (id.length < CUSTOM_ID_MIN || id.length > CUSTOM_ID_MAX) {
-    return `Choose a custom ID between ${CUSTOM_ID_MIN} and ${CUSTOM_ID_MAX} characters.`;
+    return `Choose a donor ID between ${CUSTOM_ID_MIN} and ${CUSTOM_ID_MAX} characters.`;
   }
   if (!CUSTOM_ID_PATTERN.test(id)) {
-    return 'Use only letters, numbers, and hyphens in your custom ID (no spaces).';
+    return 'Use only letters, numbers, and hyphens in your donor ID.';
   }
   if (id.startsWith('-') || id.endsWith('-')) {
-    return 'Your custom ID cannot start or end with a hyphen.';
+    return 'Your donor ID cannot start or end with a hyphen.';
   }
   return null;
 }
@@ -77,9 +75,6 @@ function mapDocToProfile(id: string, data: Record<string, unknown>): DonorProfil
       : '',
     city: typeof data.city === 'string' ? data.city : '',
     postal: typeof data.postal === 'string' ? data.postal : '',
-    distance: DISTANCE_OPTIONS.includes(data.distance as DistanceOption)
-      ? (data.distance as DistanceOption)
-      : 'Within 5 miles / 8 km',
     availability: typeof data.availability === 'string' ? data.availability : '',
     donated:
       data.donated === 'yes' || data.donated === 'no' || data.donated === 'unsure'
@@ -129,6 +124,77 @@ export async function fetchDonorProfileById(customId: string): Promise<DonorProf
   }
 }
 
+export async function checkDonorIdExists(customId: string): Promise<boolean | 'unknown'> {
+  const normalizedId = normalizeCustomDonorId(customId);
+  try {
+    const snapshot = await getDoc(doc(db, DONORS_COLLECTION, normalizedId));
+    return snapshot.exists();
+  } catch {
+    // If another user owns the document or rules reject missing-doc reads, fall back to create check
+    return 'unknown';
+  }
+}
+
+export function generateDonorIdCandidates(raw: string): string[] {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-');
+
+  const base = cleaned || 'bludbond';
+  const year = String(new Date().getFullYear()).slice(-2);
+  const suffixes = ['01', '02', '07', `${year}`, '99', '11', '24', 'bb'];
+
+  const results: string[] = [];
+  const seen = new Set<string>([normalizeCustomDonorId(raw)]);
+
+  const pushCandidate = (candidate: string) => {
+    const trimmed = candidate.replace(/^-+|-+$/g, '').slice(0, CUSTOM_ID_MAX).replace(/-+$/g, '');
+    if (trimmed.length < CUSTOM_ID_MIN || trimmed.length > CUSTOM_ID_MAX) return;
+    if (!CUSTOM_ID_PATTERN.test(trimmed)) return;
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    results.push(trimmed);
+  };
+
+  for (const suffix of suffixes) {
+    const maxStemLen = CUSTOM_ID_MAX - suffix.length - 1;
+    const stem = base.slice(0, Math.max(1, maxStemLen)).replace(/-+$/g, '');
+    pushCandidate(`${stem}-${suffix}`);
+    if (results.length >= 8) break;
+  }
+
+  for (const word of ['bond', 'care', 'donor']) {
+    if (results.length >= 8) break;
+    const candidate = `${base}-${word}`;
+    if (candidate.length < CUSTOM_ID_MIN) {
+      pushCandidate(`${candidate}-${year}01`);
+    } else {
+      pushCandidate(candidate);
+    }
+  }
+
+  return results;
+}
+
+export async function findAvailableDonorIdSuggestions(
+  raw: string,
+  count = 3
+): Promise<string[]> {
+  const candidates = generateDonorIdCandidates(raw);
+  const available: string[] = [];
+  for (const candidate of candidates) {
+    const status = await checkDonorIdExists(candidate);
+    if (status === false) {
+      available.push(candidate);
+      if (available.length >= count) break;
+    }
+  }
+  return available;
+}
+
 export async function saveDonorProfileCloud(
   userId: string,
   profile: DonorProfile,
@@ -157,7 +223,6 @@ export async function saveDonorProfileCloud(
         gender: profile.gender,
         city: profile.city.trim().slice(0, 120),
         postal: profile.postal.trim().slice(0, 24),
-        distance: profile.distance,
         availability: profile.availability.trim().slice(0, 200),
         donated: profile.donated,
         lastDonation: profile.lastDonation.trim(),
@@ -182,7 +247,6 @@ export async function saveDonorProfileCloud(
         gender: profile.gender,
         city: profile.city.trim().slice(0, 120),
         postal: profile.postal.trim().slice(0, 24),
-        distance: profile.distance,
         availability: profile.availability.trim().slice(0, 200),
         donated: profile.donated,
         lastDonation: profile.lastDonation.trim(),

@@ -4,24 +4,28 @@ import type { User } from 'firebase/auth';
 import {
   APP_DISPLAY_NAME,
   APP_ID,
+  AVAILABILITY_OPTIONS,
   BLOOD_TYPES,
   COUNTRY_CODES,
-  DISTANCE_OPTIONS,
   GENDER_OPTIONS,
   HEALTH_HISTORY_OPTIONS,
 } from '../data/content';
 import {
   CUSTOM_ID_MAX,
   CUSTOM_ID_MIN,
+  checkDonorIdExists,
   deleteDonorProfileCloud,
   fetchOwnedDonorProfile,
+  findAvailableDonorIdSuggestions,
   normalizeCustomDonorId,
   saveDonorProfileCloud,
   validateCustomDonorId,
 } from '../lib/donorStorage';
+import SearchableSelect from './SearchableSelect';
+import type { SelectOption } from './SearchableSelect';
+import ThemeDatePicker from './ThemeDatePicker';
 import type {
   BloodType,
-  DistanceOption,
   DonatedOption,
   DonorProfile,
   GenderOption,
@@ -51,7 +55,6 @@ const EMPTY_PROFILE: DonorProfile = {
   gender: '',
   city: '',
   postal: '',
-  distance: 'Within 5 miles / 8 km',
   availability: '',
   donated: '',
   lastDonation: '',
@@ -79,6 +82,26 @@ function splitPhoneNumber(raw: string): { code: string; local: string } {
   return { code: '+91', local: trimmed };
 }
 
+type CscModule = typeof import('country-state-city');
+
+function parseSavedLocation(raw: string): { city: string; state: string; country: string } {
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 3) {
+    return {
+      city: parts.slice(0, parts.length - 2).join(', '),
+      state: parts[parts.length - 2],
+      country: parts[parts.length - 1],
+    };
+  }
+  if (parts.length === 2) {
+    return { city: parts[0], state: '', country: parts[1] };
+  }
+  return { city: parts[0] ?? '', state: '', country: '' };
+}
+
 export default function DonorDialog({
   isOpen,
   user,
@@ -100,6 +123,28 @@ export default function DonorDialog({
   const [isBusy, setIsBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [wasExisting, setWasExisting] = useState(false);
+  const [idStatus, setIdStatus] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'unknown' | 'invalid'
+  >('idle');
+  const [idSuggestions, setIdSuggestions] = useState<string[]>([]);
+  const [csc, setCsc] = useState<CscModule | null>(null);
+  const [selectedCountryCode, setSelectedCountryCode] = useState('');
+  const [selectedCountryName, setSelectedCountryName] = useState('');
+  const [selectedStateCode, setSelectedStateCode] = useState('');
+  const [selectedStateName, setSelectedStateName] = useState('');
+  const [selectedCityName, setSelectedCityName] = useState('');
+
+  // Lazy-load complete worldwide Country / State / City dataset only when dialog opens
+  useEffect(() => {
+    if (!isOpen || csc) return;
+    let active = true;
+    void import('country-state-city').then((mod) => {
+      if (active) setCsc(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, csc]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -108,15 +153,28 @@ export default function DonorDialog({
     if (isOpen) {
       setSubmittedId(null);
       setFormError(null);
+      setIdStatus('idle');
+      setIdSuggestions([]);
       if (initialProfile) {
         const parsed = splitPhoneNumber(initialProfile.phone);
         setCountryCode(parsed.code);
         setPhoneLocal(parsed.local);
+        const loc = parseSavedLocation(initialProfile.city);
+        setSelectedCountryName(loc.country);
+        setSelectedStateName(loc.state);
+        setSelectedCityName(loc.city);
+        setSelectedCountryCode('');
+        setSelectedStateCode('');
         setValues(initialProfile);
         setLoadedId(initialProfile.donorId);
       } else {
         setCountryCode('+91');
         setPhoneLocal('');
+        setSelectedCountryCode('');
+        setSelectedCountryName('');
+        setSelectedStateCode('');
+        setSelectedStateName('');
+        setSelectedCityName('');
         setLoadedId(null);
         setValues({
           ...EMPTY_PROFILE,
@@ -131,6 +189,92 @@ export default function DonorDialog({
       dialog.close();
     }
   }, [isOpen, initialProfile, user]);
+
+  // Resolve ISO country/state codes once dataset finishes loading for an existing profile
+  useEffect(() => {
+    if (!csc || !selectedCountryName || selectedCountryCode) return;
+    const matchedCountry = csc.Country.getAllCountries().find(
+      (c) => c.name.toLowerCase() === selectedCountryName.toLowerCase()
+    );
+    if (!matchedCountry) return;
+    setSelectedCountryCode(matchedCountry.isoCode);
+    setSelectedCountryName(matchedCountry.name);
+    if (selectedStateName) {
+      const matchedState = csc.State.getStatesOfCountry(matchedCountry.isoCode).find(
+        (s) => s.name.toLowerCase() === selectedStateName.toLowerCase()
+      );
+      if (matchedState) {
+        setSelectedStateCode(matchedState.isoCode);
+        setSelectedStateName(matchedState.name);
+      }
+    }
+  }, [csc, selectedCountryName, selectedCountryCode, selectedStateName]);
+
+  // Real-time debounced Donor ID availability check + available recommendations
+  useEffect(() => {
+    if (!isOpen || submittedId !== null) return;
+
+    const rawId = values.donorId;
+    if (!rawId.trim()) {
+      setIdStatus('idle');
+      setIdSuggestions([]);
+      return;
+    }
+
+    const normalizedId = normalizeCustomDonorId(rawId);
+    if (loadedId && normalizedId === loadedId) {
+      setIdStatus('idle');
+      setIdSuggestions([]);
+      return;
+    }
+
+    if (validateCustomDonorId(rawId)) {
+      setIdStatus('invalid');
+      setIdSuggestions([]);
+      return;
+    }
+
+    if (!user) {
+      setIdStatus('idle');
+      setIdSuggestions([]);
+      return;
+    }
+
+    let active = true;
+    setIdStatus('checking');
+    setIdSuggestions([]);
+
+    const timer = window.setTimeout(() => {
+      checkDonorIdExists(normalizedId)
+        .then(async (exists) => {
+          if (!active) return;
+          if (exists === false) {
+            setIdStatus('available');
+            setIdSuggestions([]);
+          } else if (exists === true) {
+            setIdStatus('taken');
+            const suggestions = await findAvailableDonorIdSuggestions(normalizedId, 3);
+            if (active) {
+              setIdSuggestions(suggestions);
+            }
+          } else {
+            setIdStatus('unknown');
+            setIdSuggestions([]);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setIdStatus('unknown');
+            setIdSuggestions([]);
+          }
+        });
+    }, 380);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [values.donorId, isOpen, submittedId, loadedId, user]);
 
   const handleClose = () => {
     if (isBusy) return;
@@ -157,57 +301,6 @@ export default function DonorDialog({
         history: [...prev.history.filter((item) => item !== 'none'), value],
       };
     });
-  };
-
-  const handleLoadByCustomId = async () => {
-    setFormError(null);
-    const idError = validateCustomDonorId(values.donorId);
-    if (idError) {
-      setFormError(idError);
-      return;
-    }
-
-    let activeUser = user;
-    if (!activeUser) {
-      setIsBusy(true);
-      try {
-        activeUser = await onRequestSignIn();
-      } finally {
-        setIsBusy(false);
-      }
-      if (!activeUser) {
-        setFormError('Please sign in with Google to load your private donor profile.');
-        return;
-      }
-    }
-
-    const normalizedId = normalizeCustomDonorId(values.donorId);
-    setIsBusy(true);
-    try {
-      const owned = await fetchOwnedDonorProfile(activeUser.uid);
-      if (!owned || normalizeCustomDonorId(owned.donorId) !== normalizedId) {
-        setLoadedId(null);
-        setFormError(
-          owned
-            ? `Your account's saved profile uses the ID "${owned.donorId}".`
-            : 'No saved profile uses that custom ID for your account yet. You can create it now.'
-        );
-        return;
-      }
-      const parsed = splitPhoneNumber(owned.phone);
-      setCountryCode(parsed.code);
-      setPhoneLocal(parsed.local);
-      setValues(owned);
-      setLoadedId(owned.donorId);
-      onProfileSaved(owned);
-      onToast(`Loaded profile "${owned.donorId}".`);
-    } catch {
-      setFormError(
-        'Could not load your donor profile right now. Please confirm Firestore rules are published in your Firebase Console.'
-      );
-    } finally {
-      setIsBusy(false);
-    }
   };
 
   const handleWithdraw = async () => {
@@ -247,6 +340,43 @@ export default function DonorDialog({
       return;
     }
 
+    if (!values.dob) {
+      setFormError('Please select your date of birth.');
+      return;
+    }
+
+    if (!values.gender) {
+      setFormError('Please select your gender.');
+      return;
+    }
+
+    if (!selectedCountryName) {
+      setFormError('Please select your country.');
+      return;
+    }
+
+    const availableStates =
+      csc && selectedCountryCode ? csc.State.getStatesOfCountry(selectedCountryCode) : [];
+    if (availableStates.length > 0 && !selectedStateName) {
+      setFormError('Please select your state or province.');
+      return;
+    }
+
+    if (!selectedCityName) {
+      setFormError('Please select your city.');
+      return;
+    }
+
+    if (values.donated === 'yes' && !values.lastDonation) {
+      setFormError('Please select your most recent donation date.');
+      return;
+    }
+
+    const formattedCity = [selectedCityName, selectedStateName, selectedCountryName]
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, 120);
+
     let activeUser = user;
     if (!activeUser) {
       setIsBusy(true);
@@ -272,15 +402,44 @@ export default function DonorDialog({
 
     setIsBusy(true);
     try {
+      if (!isEditingLoaded) {
+        const owned = await fetchOwnedDonorProfile(activeUser.uid);
+        if (owned && normalizeCustomDonorId(owned.donorId) === normalizedId) {
+          setFormError(
+            `The donor ID "${normalizedId}" already exists on your account. Please choose a different ID or edit your existing profile.`
+          );
+          return;
+        }
+        const exists = await checkDonorIdExists(normalizedId);
+        if (exists === true) {
+          setIdStatus('taken');
+          const suggestions = await findAvailableDonorIdSuggestions(normalizedId, 3);
+          setIdSuggestions(suggestions);
+          setFormError(
+            `The donor ID "${normalizedId}" is already taken. Pick one of the suggested IDs below.`
+          );
+          return;
+        }
+      }
+
+      const nextLastDonation = values.donated === 'yes' ? values.lastDonation : '';
       const saved = await saveDonorProfileCloud(
         activeUser.uid,
-        { ...values, donorId: normalizedId, phone: fullPhone },
+        {
+          ...values,
+          donorId: normalizedId,
+          phone: fullPhone,
+          city: formattedCity,
+          lastDonation: nextLastDonation,
+        },
         isEditingLoaded
       );
       const nextProfile: DonorProfile = {
         ...values,
         donorId: saved.donorId,
         phone: fullPhone,
+        city: formattedCity,
+        lastDonation: nextLastDonation,
         ownerId: activeUser.uid,
         consent: true,
       };
@@ -297,7 +456,7 @@ export default function DonorDialog({
       const message = error instanceof Error ? error.message : '';
       if (message.includes('permission-denied') || message.includes('Missing or insufficient')) {
         setFormError(
-          `Could not save "${normalizedId}". That custom ID may already be taken, or paste firestore.rules into your Firebase Console (Firestore Database → Rules).`
+          `Could not save "${normalizedId}". That donor ID may already be taken, or confirm your latest firestore.rules are published in Firebase Console.`
         );
       } else {
         setFormError(
@@ -359,10 +518,6 @@ export default function DonorDialog({
               </>
             )}
           </h2>
-          <p>
-            Choose your own custom donor ID—nothing is randomly generated. Required fields are
-            marked.
-          </p>
         </div>
 
         <form ref={formRef} id="donorForm" hidden={isSubmitted} onSubmit={handleSubmit}>
@@ -373,39 +528,83 @@ export default function DonorDialog({
           )}
 
           <div className="form-grid">
-            <label className="wide">
-              Custom donor ID <span>*</span>
-              <div className="id-row">
-                <input
-                  name="donorId"
-                  required
-                  disabled={isBusy}
-                  minLength={CUSTOM_ID_MIN}
-                  maxLength={CUSTOM_ID_MAX}
-                  placeholder={`e.g. ${APP_ID}-01`}
-                  value={values.donorId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setValues((prev) => ({ ...prev, donorId: nextId }));
-                    if (loadedId && normalizeCustomDonorId(nextId) !== loadedId) {
-                      setLoadedId(null);
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="button-lookup"
-                  disabled={isBusy}
-                  onClick={handleLoadByCustomId}
-                >
-                  Load
-                </button>
-              </div>
+            <div className="field-block wide">
+              <label className="field-label" htmlFor="donorIdInput">
+                Custom donor ID <span>*</span>
+              </label>
+              <input
+                id="donorIdInput"
+                name="donorId"
+                required
+                disabled={isBusy}
+                minLength={CUSTOM_ID_MIN}
+                maxLength={CUSTOM_ID_MAX}
+                placeholder={`e.g. ${APP_ID}-01`}
+                value={values.donorId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setValues((prev) => ({ ...prev, donorId: nextId }));
+                  if (loadedId && normalizeCustomDonorId(nextId) !== loadedId) {
+                    setLoadedId(null);
+                  }
+                }}
+              />
               <small className="field-hint">
-                3–32 letters, numbers, or hyphens. Saved under this exact ID in your bludbond
-                database.
+                8–15 letters, numbers, or hyphens (not case-sensitive).
               </small>
-            </label>
+
+              {idStatus === 'checking' && (
+                <div className="id-status is-checking" aria-live="polite">
+                  Checking availability…
+                </div>
+              )}
+
+              {idStatus === 'available' && (
+                <div className="id-status is-available" aria-live="polite">
+                  ✓ &ldquo;{normalizeCustomDonorId(values.donorId)}&rdquo; is available
+                </div>
+              )}
+
+              {idStatus === 'unknown' && (
+                <div className="id-status is-unknown" aria-live="polite">
+                  Valid format — availability will be confirmed when you save.
+                </div>
+              )}
+
+              {idStatus === 'invalid' && values.donorId.trim().length > 0 && (
+                <div className="id-status is-taken" aria-live="polite">
+                  {validateCustomDonorId(values.donorId)}
+                </div>
+              )}
+
+              {idStatus === 'taken' && (
+                <div className="id-status is-taken" aria-live="polite">
+                  <span>
+                    &ldquo;{normalizeCustomDonorId(values.donorId)}&rdquo; is already taken.
+                  </span>
+                  {idSuggestions.length > 0 && (
+                    <div className="id-suggestions" role="group" aria-label="Suggested donor IDs">
+                      <span className="id-suggestions-label">Try:</span>
+                      {idSuggestions.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          className="id-suggestion-chip"
+                          onClick={() => {
+                            setValues((prev) => ({ ...prev, donorId: suggestion }));
+                            setFormError(null);
+                            setIdStatus('available');
+                            setIdSuggestions([]);
+                          }}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <label>
               Full name <span>*</span>
@@ -460,16 +659,21 @@ export default function DonorDialog({
                 />
               </div>
             </label>
-            <label>
-              Date of birth <span>*</span>
-              <input
+            <div className="field-block">
+              <span className="field-label">
+                Date of birth <span>*</span>
+              </span>
+              <ThemeDatePicker
                 name="dob"
-                type="date"
-                required
                 value={values.dob}
-                onChange={(e) => setValues((prev) => ({ ...prev, dob: e.target.value }))}
+                required
+                disabled={isBusy}
+                defaultYearOffset={-22}
+                align="right"
+                placeholder="Select date of birth"
+                onChange={(nextDob) => setValues((prev) => ({ ...prev, dob: nextDob }))}
               />
-            </label>
+            </div>
             <label>
               Blood group <span>*</span>
               <select
@@ -489,33 +693,158 @@ export default function DonorDialog({
               </select>
             </label>
             <label>
-              Gender (optional)
+              Gender <span>*</span>
               <select
                 name="gender"
+                required
                 value={values.gender}
                 onChange={(e) =>
                   setValues((prev) => ({ ...prev, gender: e.target.value as GenderOption }))
                 }
               >
+                <option value="">Choose gender</option>
                 {GENDER_OPTIONS.map((option) => (
-                  <option key={option.value || 'prefer-not'} value={option.value}>
+                  <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
               </select>
             </label>
-            <label className="wide">
-              City or town <span>*</span>
-              <input
-                name="city"
-                autoComplete="address-level2"
-                required
-                maxLength={120}
-                placeholder="Where would you donate?"
-                value={values.city}
-                onChange={(e) => setValues((prev) => ({ ...prev, city: e.target.value }))}
+            <div className="field-block">
+              <span className="field-label">
+                Country <span>*</span>
+              </span>
+              <SearchableSelect
+                name="country"
+                value={selectedCountryCode}
+                options={
+                  csc
+                    ? csc.Country.getAllCountries().map((c): SelectOption => ({
+                        value: c.isoCode,
+                        label: c.name,
+                      }))
+                    : []
+                }
+                placeholder={csc ? 'Select country' : 'Loading countries…'}
+                searchPlaceholder="Search country…"
+                disabled={isBusy || !csc}
+                onChange={(opt) => {
+                  setSelectedCountryCode(opt?.value ?? '');
+                  setSelectedCountryName(opt?.label ?? '');
+                  setSelectedStateCode('');
+                  setSelectedStateName('');
+                  setSelectedCityName('');
+                }}
               />
-            </label>
+            </div>
+
+            <div className="field-block">
+              <span className="field-label">
+                State / Province{' '}
+                {(!csc ||
+                  !selectedCountryCode ||
+                  csc.State.getStatesOfCountry(selectedCountryCode).length > 0) && (
+                  <span>*</span>
+                )}
+              </span>
+              <SearchableSelect
+                name="state"
+                align="right"
+                value={selectedStateCode}
+                options={
+                  csc && selectedCountryCode
+                    ? csc.State.getStatesOfCountry(selectedCountryCode).map(
+                        (s): SelectOption => ({
+                          value: s.isoCode,
+                          label: s.name,
+                        })
+                      )
+                    : []
+                }
+                placeholder={
+                  !selectedCountryCode
+                    ? 'Select country first'
+                    : csc && csc.State.getStatesOfCountry(selectedCountryCode).length === 0
+                      ? 'No states listed'
+                      : 'Select state'
+                }
+                searchPlaceholder="Search state…"
+                disabled={
+                  isBusy ||
+                  !csc ||
+                  !selectedCountryCode ||
+                  csc.State.getStatesOfCountry(selectedCountryCode).length === 0
+                }
+                onChange={(opt) => {
+                  setSelectedStateCode(opt?.value ?? '');
+                  setSelectedStateName(opt?.label ?? '');
+                  setSelectedCityName('');
+                }}
+              />
+            </div>
+
+            <div className="field-block wide">
+              <span className="field-label">
+                City or town <span>*</span>
+              </span>
+              {(() => {
+                const stateList =
+                  csc && selectedCountryCode
+                    ? csc.State.getStatesOfCountry(selectedCountryCode)
+                    : [];
+                const needsState = stateList.length > 0;
+                const cityList =
+                  csc && selectedCountryCode
+                    ? selectedStateCode
+                      ? csc.City.getCitiesOfState(selectedCountryCode, selectedStateCode)
+                      : !needsState
+                        ? csc.City.getCitiesOfCountry(selectedCountryCode) ?? []
+                        : []
+                    : [];
+                const cityOptions: SelectOption[] = cityList.map((city) => ({
+                  value: city.name,
+                  label: city.name,
+                }));
+                const canSelectCity =
+                  !isBusy && Boolean(csc && selectedCountryCode && (!needsState || selectedStateCode));
+
+                return cityOptions.length > 0 || !canSelectCity ? (
+                  <SearchableSelect
+                    name="city"
+                    value={selectedCityName}
+                    options={cityOptions}
+                    placeholder={
+                      !selectedCountryCode
+                        ? 'Select country first'
+                        : needsState && !selectedStateCode
+                          ? 'Select state first'
+                          : 'Select city'
+                    }
+                    searchPlaceholder="Search exact city name…"
+                    disabled={!canSelectCity}
+                    onChange={(opt) => {
+                      const nextCity = opt?.label ?? '';
+                      setSelectedCityName(nextCity);
+                      setValues((prev) => ({
+                        ...prev,
+                        city: [nextCity, selectedStateName, selectedCountryName]
+                          .filter(Boolean)
+                          .join(', '),
+                      }));
+                    }}
+                  />
+                ) : (
+                  <input
+                    name="city"
+                    required
+                    maxLength={80}
+                    placeholder="Type your city or town"
+                    value={selectedCityName}
+                    onChange={(e) => setSelectedCityName(e.target.value)}
+                  />
+                );
+              })()}
+            </div>
             <label>
               Postal code{' '}
               <input
@@ -528,30 +857,23 @@ export default function DonorDialog({
               />
             </label>
             <label>
-              How far can you travel?{' '}
+              When are you usually available?{' '}
               <select
-                name="distance"
-                value={values.distance}
-                onChange={(e) =>
-                  setValues((prev) => ({ ...prev, distance: e.target.value as DistanceOption }))
-                }
+                name="availability"
+                value={values.availability}
+                onChange={(e) => setValues((prev) => ({ ...prev, availability: e.target.value }))}
               >
-                {DISTANCE_OPTIONS.map((option) => (
+                <option value="">Select availability (optional)</option>
+                {values.availability &&
+                  !AVAILABILITY_OPTIONS.includes(values.availability) && (
+                    <option value={values.availability}>{values.availability}</option>
+                  )}
+                {AVAILABILITY_OPTIONS.map((option) => (
                   <option key={option} value={option}>
                     {option}
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="wide">
-              When are you usually available?{' '}
-              <input
-                name="availability"
-                maxLength={200}
-                placeholder="Weekdays, weekends, mornings…"
-                value={values.availability}
-                onChange={(e) => setValues((prev) => ({ ...prev, availability: e.target.value }))}
-              />
             </label>
           </div>
 
@@ -584,7 +906,11 @@ export default function DonorDialog({
                       required
                       checked={values.donated === option.value}
                       onChange={() =>
-                        setValues((prev) => ({ ...prev, donated: option.value as DonatedOption }))
+                        setValues((prev) => ({
+                          ...prev,
+                          donated: option.value as DonatedOption,
+                          lastDonation: option.value === 'yes' ? prev.lastDonation : '',
+                        }))
                       }
                     />{' '}
                     {option.label}
@@ -593,17 +919,25 @@ export default function DonorDialog({
               </div>
             </fieldset>
 
-            <label>
-              Most recent donation (if known)
-              <input
-                name="lastDonation"
-                type="date"
-                value={values.lastDonation}
-                onChange={(e) => setValues((prev) => ({ ...prev, lastDonation: e.target.value }))}
-              />
-            </label>
+            {values.donated === 'yes' && (
+              <div className="field-block">
+                <span className="field-label">
+                  Most recent donation <span>*</span>
+                </span>
+                <ThemeDatePicker
+                  name="lastDonation"
+                  value={values.lastDonation}
+                  required
+                  disabled={isBusy}
+                  placeholder="Select date"
+                  onChange={(nextDate) =>
+                    setValues((prev) => ({ ...prev, lastDonation: nextDate }))
+                  }
+                />
+              </div>
+            )}
 
-            <label>
+            <label className={values.donated === 'yes' ? undefined : 'wide'}>
               Current weight (optional)
               <div className="input-unit">
                 <input

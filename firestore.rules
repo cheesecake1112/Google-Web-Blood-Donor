@@ -9,8 +9,8 @@ service cloud.firestore {
 
     function isValidDonorId(id) {
       return id is string
-        && id.size() >= 3
-        && id.size() <= 32
+        && id.size() >= 8
+        && id.size() <= 15
         && id.matches('^[a-z0-9-]+$')
         && !id.matches('^-.*')
         && !id.matches('.*-$');
@@ -45,8 +45,8 @@ service cloud.firestore {
         'phone',
         'dob',
         'bloodType',
+        'gender',
         'city',
-        'distance',
         'donated',
         'weightUnit',
         'history',
@@ -91,14 +91,17 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
         && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40 && data.phone.matches('^[0-9+\\s().-]{5,40}$')
         && data.dob is string && data.dob.size() == 10 && data.dob.matches('^\\d{4}-\\d{2}-\\d{2}$')
-        && data.bloodType is string && data.bloodType in ['A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−', 'Not sure yet']
-        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 40 && data.gender in ['', 'Woman', 'Man', 'Non-binary', 'Self-describe']))
+        && data.bloodType is string && data.bloodType in ['A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−']
+        && data.gender is string && data.gender in ['Female', 'Male', 'Transgender']
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 120
         && isValidOptionalString(data, 'postal', 24)
-        && data.distance is string && data.distance in ['Within 5 miles / 8 km', 'Within 10 miles / 16 km', 'Within 25 miles / 40 km', "I'm flexible"]
+        && (!('distance' in data) || (data.distance is string && data.distance in ['Within 5 miles / 8 km', 'Within 10 miles / 16 km', 'Within 25 miles / 40 km', "I'm flexible"]))
         && isValidOptionalString(data, 'availability', 200)
         && data.donated is string && data.donated in ['yes', 'no', 'unsure']
-        && (!('lastDonation' in data) || (data.lastDonation is string && data.lastDonation.size() <= 10 && data.lastDonation.matches('^(\\d{4}-\\d{2}-\\d{2})?$')))
+        && (
+          (data.donated == 'yes' && ('lastDonation' in data) && data.lastDonation is string && data.lastDonation.size() == 10 && data.lastDonation.matches('^\\d{4}-\\d{2}-\\d{2}$'))
+          || (data.donated != 'yes' && (!('lastDonation' in data) || (data.lastDonation is string && data.lastDonation.size() <= 10 && data.lastDonation.matches('^(\\d{4}-\\d{2}-\\d{2})?$'))))
+        )
         && (!('weight' in data) || data.weight == null || ((data.weight is int || data.weight is float) && data.weight >= 1 && data.weight <= 500))
         && data.weightUnit is string && data.weightUnit in ['kg', 'lb']
         && data.history is list && data.history.size() <= 6 && data.history.hasOnly(['heart', 'blood', 'diabetes', 'infectious', 'cancer', 'none'])
@@ -141,7 +144,6 @@ service cloud.firestore {
           'gender',
           'city',
           'postal',
-          'distance',
           'availability',
           'donated',
           'lastDonation',

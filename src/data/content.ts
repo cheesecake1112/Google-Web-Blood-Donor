@@ -1,6 +1,5 @@
 import type {
   BloodType,
-  DistanceOption,
   GenderOption,
   HealthHistoryValue,
 } from '../types/donor';
@@ -17,22 +16,24 @@ export const BLOOD_TYPES: readonly BloodType[] = [
   'AB−',
   'O+',
   'O−',
-  'Not sure yet',
 ];
 
 export const GENDER_OPTIONS: readonly { value: GenderOption; label: string }[] = [
-  { value: '', label: 'Prefer not to say' },
-  { value: 'Woman', label: 'Woman' },
-  { value: 'Man', label: 'Man' },
-  { value: 'Non-binary', label: 'Non-binary' },
-  { value: 'Self-describe', label: 'Self-describe' },
+  { value: 'Female', label: 'Female' },
+  { value: 'Male', label: 'Male' },
+  { value: 'Transgender', label: 'Transgender' },
 ];
 
-export const DISTANCE_OPTIONS: readonly DistanceOption[] = [
-  'Within 5 miles / 8 km',
-  'Within 10 miles / 16 km',
-  'Within 25 miles / 40 km',
-  "I'm flexible",
+export const AVAILABILITY_OPTIONS: readonly string[] = [
+  'Anytime',
+  'Weekdays',
+  'Weekends',
+  'Mornings',
+  'Afternoons',
+  'Evenings',
+  'Weekday evenings',
+  'Weekend mornings',
+  'Emergencies only',
 ];
 
 export const HEALTH_HISTORY_OPTIONS: readonly { value: HealthHistoryValue; label: string }[] = [
@@ -46,7 +47,7 @@ export const HEALTH_HISTORY_OPTIONS: readonly { value: HealthHistoryValue; label
 
 export const COUNTRY_CODES: readonly { code: string; label: string }[] = [
   { code: '+91', label: 'IN +91' },
-  { code: '+1', label: 'US/CA +1' },
+  { code: '+1', label: 'US +1' },
   { code: '+44', label: 'UK +44' },
   { code: '+61', label: 'AU +61' },
   { code: '+65', label: 'SG +65' },

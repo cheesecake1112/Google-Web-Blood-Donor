@@ -6,16 +6,9 @@ export type BloodType =
   | 'AB+'
   | 'AB−'
   | 'O+'
-  | 'O−'
-  | 'Not sure yet';
+  | 'O−';
 
-export type GenderOption = '' | 'Woman' | 'Man' | 'Non-binary' | 'Self-describe';
-
-export type DistanceOption =
-  | 'Within 5 miles / 8 km'
-  | 'Within 10 miles / 16 km'
-  | 'Within 25 miles / 40 km'
-  | "I'm flexible";
+export type GenderOption = '' | 'Female' | 'Male' | 'Transgender';
 
 export type DonatedOption = '' | 'yes' | 'no' | 'unsure';
 export type WeightUnit = 'kg' | 'lb';
@@ -39,7 +32,6 @@ export interface DonorProfile {
   gender: GenderOption;
   city: string;
   postal: string;
-  distance: DistanceOption;
   availability: string;
   donated: DonatedOption;
   lastDonation: string;

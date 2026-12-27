@@ -92,7 +92,7 @@ export default function DashboardPage({
         <article className="dash-card dash-card-light">
           <span className="dash-label">Donation Readiness</span>
           <strong className="dash-value dash-value-sm">
-            {profile.distance || 'Flexible radius'}
+            {profile.availability || 'Anytime'}
           </strong>
           <p className="dash-meta">
             {profile.donated === 'yes' && profile.lastDonation
