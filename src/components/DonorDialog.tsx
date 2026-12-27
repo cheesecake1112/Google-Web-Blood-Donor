@@ -5,6 +5,7 @@ import {
   APP_DISPLAY_NAME,
   APP_ID,
   BLOOD_TYPES,
+  COUNTRY_CODES,
   DISTANCE_OPTIONS,
   GENDER_OPTIONS,
   HEALTH_HISTORY_OPTIONS,
@@ -13,7 +14,7 @@ import {
   CUSTOM_ID_MAX,
   CUSTOM_ID_MIN,
   deleteDonorProfileCloud,
-  fetchDonorProfileById,
+  fetchOwnedDonorProfile,
   normalizeCustomDonorId,
   saveDonorProfileCloud,
   validateCustomDonorId,
@@ -64,6 +65,20 @@ const EMPTY_PROFILE: DonorProfile = {
   savedAt: '',
 };
 
+function splitPhoneNumber(raw: string): { code: string; local: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { code: '+91', local: '' };
+  const sortedCodes = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length);
+  const matched = sortedCodes.find((item) => trimmed.startsWith(item.code));
+  if (matched) {
+    return {
+      code: matched.code,
+      local: trimmed.slice(matched.code.length).trim(),
+    };
+  }
+  return { code: '+91', local: trimmed };
+}
+
 export default function DonorDialog({
   isOpen,
   user,
@@ -78,6 +93,8 @@ export default function DonorDialog({
   const formRef = useRef<HTMLFormElement>(null);
 
   const [values, setValues] = useState<DonorProfile>(EMPTY_PROFILE);
+  const [countryCode, setCountryCode] = useState<string>('+91');
+  const [phoneLocal, setPhoneLocal] = useState<string>('');
   const [loadedId, setLoadedId] = useState<string | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -92,9 +109,14 @@ export default function DonorDialog({
       setSubmittedId(null);
       setFormError(null);
       if (initialProfile) {
+        const parsed = splitPhoneNumber(initialProfile.phone);
+        setCountryCode(parsed.code);
+        setPhoneLocal(parsed.local);
         setValues(initialProfile);
         setLoadedId(initialProfile.donorId);
       } else {
+        setCountryCode('+91');
+        setPhoneLocal('');
         setLoadedId(null);
         setValues({
           ...EMPTY_PROFILE,
@@ -159,21 +181,29 @@ export default function DonorDialog({
       }
     }
 
+    const normalizedId = normalizeCustomDonorId(values.donorId);
     setIsBusy(true);
     try {
-      const found = await fetchDonorProfileById(values.donorId);
-      if (!found) {
+      const owned = await fetchOwnedDonorProfile(activeUser.uid);
+      if (!owned || normalizeCustomDonorId(owned.donorId) !== normalizedId) {
         setLoadedId(null);
-        setFormError('No saved profile uses that custom ID yet. You can create it now.');
+        setFormError(
+          owned
+            ? `Your account's saved profile uses the ID "${owned.donorId}".`
+            : 'No saved profile uses that custom ID for your account yet. You can create it now.'
+        );
         return;
       }
-      setValues(found);
-      setLoadedId(found.donorId);
-      onProfileSaved(found);
-      onToast(`Loaded profile "${found.donorId}".`);
+      const parsed = splitPhoneNumber(owned.phone);
+      setCountryCode(parsed.code);
+      setPhoneLocal(parsed.local);
+      setValues(owned);
+      setLoadedId(owned.donorId);
+      onProfileSaved(owned);
+      onToast(`Loaded profile "${owned.donorId}".`);
     } catch {
       setFormError(
-        'Could not load that ID. It may belong to another account, or Firestore rules need to be added in your Firebase Console.'
+        'Could not load your donor profile right now. Please confirm Firestore rules are published in your Firebase Console.'
       );
     } finally {
       setIsBusy(false);
@@ -187,6 +217,8 @@ export default function DonorDialog({
     try {
       await deleteDonorProfileCloud(loadedId);
       setLoadedId(null);
+      setCountryCode('+91');
+      setPhoneLocal('');
       setValues({
         ...EMPTY_PROFILE,
         name: user.displayName ?? '',
@@ -236,17 +268,19 @@ export default function DonorDialog({
 
     const normalizedId = normalizeCustomDonorId(values.donorId);
     const isEditingLoaded = loadedId === normalizedId;
+    const fullPhone = `${countryCode} ${phoneLocal.trim()}`.slice(0, 40);
 
     setIsBusy(true);
     try {
       const saved = await saveDonorProfileCloud(
         activeUser.uid,
-        { ...values, donorId: normalizedId },
+        { ...values, donorId: normalizedId, phone: fullPhone },
         isEditingLoaded
       );
       const nextProfile: DonorProfile = {
         ...values,
         donorId: saved.donorId,
+        phone: fullPhone,
         ownerId: activeUser.uid,
         consent: true,
       };
@@ -400,16 +434,31 @@ export default function DonorDialog({
             </label>
             <label>
               Phone number <span>*</span>
-              <input
-                name="phone"
-                type="tel"
-                autoComplete="tel"
-                required
-                maxLength={40}
-                placeholder="With country code"
-                value={values.phone}
-                onChange={(e) => setValues((prev) => ({ ...prev, phone: e.target.value }))}
-              />
+              <div className="phone-row">
+                <select
+                  name="countryCode"
+                  aria-label="Country code"
+                  className="country-code-select"
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                >
+                  {COUNTRY_CODES.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel-national"
+                  required
+                  maxLength={25}
+                  placeholder="98765 43210"
+                  value={phoneLocal}
+                  onChange={(e) => setPhoneLocal(e.target.value)}
+                />
+              </div>
             </label>
             <label>
               Date of birth <span>*</span>

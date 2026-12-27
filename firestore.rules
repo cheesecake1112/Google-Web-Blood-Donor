@@ -112,7 +112,9 @@ service cloud.firestore {
 
     // Custom donor ID documents: strictly readable and writable only by the signed-in owner
     match /donors/{donorId} {
-      allow get: if isSignedIn() && isValidDonorId(donorId) && resource.data.ownerId == request.auth.uid;
+      allow get: if isSignedIn()
+        && isValidDonorId(donorId)
+        && (resource == null || resource.data.ownerId == request.auth.uid);
 
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
