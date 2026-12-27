@@ -89,25 +89,26 @@ export default function Hero({
           <svg viewBox="0 0 310 300" role="img" aria-label="Red heart">
             <path
               d="M155 278C130 256 35 183 28 116 21 51 91 27 132 70c10 10 17 20 23 31 6-11 13-21 23-31 41-43 111-19 104 46-7 67-102 140-127 162Z"
-              fill="#e94449"
+              fill="#AD2831"
             />
             <path
               d="M82 113c-2-25 15-43 38-42"
               fill="none"
-              stroke="#ff9c8e"
+              stroke="#F3E6BD"
+              strokeOpacity="0.65"
               strokeWidth="9"
               strokeLinecap="round"
             />
             <path
               d="M156 101v112m-57-56h114"
-              stroke="#fff8ef"
+              stroke="#F3E6BD"
               strokeWidth="12"
               strokeLinecap="round"
             />
-            <circle cx="156" cy="157" r="23" fill="#fff8ef" />
+            <circle cx="156" cy="157" r="23" fill="#F3E6BD" />
             <path
               d="M155 149c-4-7-15-5-15 3 0 9 15 18 15 18s15-9 15-18c0-8-11-10-15-3Z"
-              fill="#e94449"
+              fill="#640D14"
             />
           </svg>
         </div>
