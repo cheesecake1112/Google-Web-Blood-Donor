@@ -62,22 +62,17 @@ export default function Header({
             </a>
           </>
         ) : (
-          <>
-            <a href="#how">How it works</a>
-            <a href="#safety">Donor safety</a>
-            <a href="#stories">Our impact</a>
-            {isSignedIn && (
-              <a
-                href="#/dashboard"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate?.('dashboard');
-                }}
-              >
-                Dashboard
-              </a>
-            )}
-          </>
+          isSignedIn && (
+            <a
+              href="#/dashboard"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate?.('dashboard');
+              }}
+            >
+              Dashboard
+            </a>
+          )
         )}
       </nav>
       <div className="topbar-actions">

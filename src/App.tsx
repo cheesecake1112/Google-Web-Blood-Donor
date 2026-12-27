@@ -7,16 +7,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
-import ClosingCta from './components/ClosingCta';
 import DashboardPage from './components/DashboardPage';
 import DonorDialog from './components/DonorDialog';
 import ErrorBoundary from './components/ErrorBoundary';
 import Footer from './components/Footer';
 import Header from './components/Header';
 import Hero from './components/Hero';
-import HowItWorks from './components/HowItWorks';
 import LoginDialog from './components/LoginDialog';
-import SafetySection from './components/SafetySection';
 import StatsStrip from './components/StatsStrip';
 import Toast from './components/Toast';
 import { fetchOwnedDonorProfile } from './lib/donorStorage';
@@ -290,9 +287,6 @@ function BludBondApp() {
         <main id="home">
           <Hero />
           <StatsStrip />
-          <HowItWorks onOpenForm={handleOpenForm} />
-          <SafetySection onOpenForm={handleOpenForm} />
-          <ClosingCta onOpenForm={handleOpenForm} />
         </main>
       )}
 

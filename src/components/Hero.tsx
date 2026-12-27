@@ -35,8 +35,8 @@ export default function Hero() {
           second chance.
         </h1>
         <p className="hero-lede">
-          One donation can give someone more birthdays, more hugs, more ordinary Tuesdays. Be the
-          reason they get them.
+          A single donation can help save up to three lives. Step forward today and connect with
+          someone who needs it most.
         </p>
         <div className="trust-line">
           <div className="avatar-stack">
@@ -83,12 +83,6 @@ export default function Hero() {
             <small>{activeGroup.note}</small>
           </div>
         </div>
-      </div>
-
-      <div className="hero-bottom">
-        <span>01 / 03</span>
-        <span className="scroll-line" />
-        <span>Scroll to meet your people</span>
       </div>
     </section>
   );
