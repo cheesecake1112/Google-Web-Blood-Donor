@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { APP_DISPLAY_NAME } from '../data/content';
+import BrandMark from './BrandMark';
 
 interface HeaderProps {
   hasProfile?: boolean;
@@ -10,8 +11,12 @@ export default function Header({ hasProfile = false, onOpenForm }: HeaderProps) 
   return (
     <header className="topbar">
       <a className="brand" href="#home" aria-label={`${APP_DISPLAY_NAME} home`}>
-        <span className="brand-mark">✳</span> blud bond
-        <span className="brand-dot">.</span>
+        <span className="brand-mark">
+          <BrandMark />
+        </span>
+        <span className="brand-text">
+          blud bond<span className="brand-dot">.</span>
+        </span>
       </a>
       <nav aria-label="Main navigation">
         <a href="#how">How it works</a>

@@ -119,8 +119,11 @@
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font: 800 23px var(--display);
-  letter-spacing: -1.4px;
+  letter-spacing: -1.2px;
   text-decoration: none;
   color: var(--pearl);
 }
@@ -128,15 +131,21 @@
 .brand-mark {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: var(--brown-red);
-  color: var(--pearl);
-  font-size: 17px;
-  margin-right: 7px;
-  vertical-align: 1px;
   box-shadow: 0 0 18px rgba(var(--red-rgb), 0.55);
+  flex-shrink: 0;
+}
+
+.brand-mark svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.brand-text {
+  line-height: 1;
 }
 
 .brand-dot {
@@ -802,13 +811,13 @@ footer {
 
 footer .brand {
   font-size: 18px;
+  gap: 8px;
   color: var(--cherry);
 }
 
 footer .brand-mark {
-  width: 23px;
-  height: 23px;
-  font-size: 14px;
+  width: 26px;
+  height: 26px;
   box-shadow: none;
 }
 
